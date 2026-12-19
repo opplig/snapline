@@ -1,37 +1,43 @@
 # Snapline
 
-Schlankes Screenshot-Tool mit Editor für GNOME unter Wayland (GTK4 + libadwaita), inspiriert von Shottr.
+A lightweight screenshot tool with a built-in editor for GNOME on Wayland (GTK4 + libadwaita), inspired by Shottr.
 
-## Funktionen
-- Bereich aufziehen (`snapline`) oder ganzen Bildschirm (`snapline --full`)
-- Editor: Pfeil, Rechteck, Ellipse, Linie, Stift, Text, Nummern, Textmarker, Verpixeln
-- Farbpipette für den Bildschirm, Strichstärke, Rückgängig/Wiederholen
-- Symbol im Panel oben rechts mit Menü (Ausschnitt, ganzer Bildschirm, Einstellungen, Beim Anmelden starten, Beenden), gestartet mit `snapline --tray`
-- Nach dem Screenshot einstellbar: Editor öffnen, in die Zwischenablage kopieren, speichern (beliebig kombinierbar)
-- Lupe beim Aufziehen des Bereichs (mit Koordinaten und Farbwert)
-- Speichern als PNG oder JPG, Dateiname per Vorlage (z. B. `Screenshot_%Y-%m-%d_%H-%M-%S`)
-- Einstellungen in Reitern (Allgemein, Speichern, Kürzel): Blitz, Strg+C-Verhalten, Standardfarbe/-stärke, Blockgröße, Speicherordner; Tastenkürzel direkt in Snapline ändern
-- Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen (Fenster schließt sich danach, abschaltbar)
+> The app's interface is currently in German.
 
-## Installation (Ubuntu mit GNOME)
-Das Repository ist privat. Voraussetzung ist eine Einladung als Collaborator und die GitHub-CLI:
+## Features
+- Select an area (`snapline`) or capture the full screen (`snapline --full`)
+- Editor: arrow, rectangle, ellipse, line, pen, text, numbered markers, highlighter, pixelate
+- Screen color picker, stroke width, undo/redo
+- Panel icon (top right) with a menu: capture area, capture full screen, settings, launch at login, quit. Start it with `snapline --tray`
+- Configurable "after screenshot" actions: open editor, copy to clipboard, save (combine as you like)
+- Magnifier while selecting an area (with coordinates and color value)
+- Save as PNG or JPG, file name from a template (e.g. `Screenshot_%Y-%m-%d_%H-%M-%S`)
+- Settings in tabs (General, Save, Shortcuts): flash suppression, Ctrl+C behavior, default color/width, pixelate block size, save folder; global shortcuts can be changed inside Snapline
+- Copy to clipboard (Ctrl+C; Enter copies and closes), save (Ctrl+S), drag and drop the image into other apps (the window closes afterwards, can be turned off)
+
+## Installation (Ubuntu with GNOME)
+The repository is private. You need an invitation as a collaborator and the GitHub CLI:
 
 ```
 sudo apt install gh
-gh auth login        # GitHub.com -> HTTPS -> im Browser anmelden
+gh auth login        # GitHub.com -> HTTPS -> sign in via browser
 gh repo clone opplig/snapline
 cd snapline
 ./install.sh
 ```
-Danach in den GNOME-Einstellungen unter Tastatur → Tastenkürzel ein eigenes Kürzel mit dem Befehl `~/.local/bin/snapline --area` anlegen (z. B. Super+Umschalt+S).
+Then create a custom shortcut in GNOME Settings under Keyboard → Keyboard Shortcuts with the command `~/.local/bin/snapline --area` (e.g. Super+Shift+S). You can also set it later in Snapline's settings (Shortcuts tab).
 
-Das Panel-Symbol braucht die GNOME-Erweiterung "AppIndicator" (bei Ubuntu vorinstalliert und aktiv). Starte es mit `snapline --tray` oder über "Snapline" in der Übersicht. Im Menü kann man "Beim Anmelden starten" anhaken.
-Nach einem Update der Dateien den Dienst beenden (Menü → Beenden) und neu starten, sonst läuft noch die alte Version.
+The panel icon requires the GNOME "AppIndicator" extension (preinstalled and enabled on Ubuntu). Start it with `snapline --tray` or by opening "Snapline" from the Activities overview. In its menu you can tick "Launch at login".
+After updating the files, quit the background service (menu → Quit) and start it again, otherwise the old version keeps running.
 
-## Kürzel im Editor
-A Pfeil · R Rechteck · O Ellipse · L Linie · P Stift · T Text · N Nummer · H Marker · B Verpixeln · I Pipette
-Strg+Z / Strg+Umschalt+Z Rückgängig/Wiederholen · Umschalt beim Malen = gerade Linie
+## Editor shortcuts
+A arrow · R rectangle · O ellipse · L line · P pen · T text · N number · H highlighter · B pixelate · I color picker
+Ctrl+Z / Ctrl+Shift+Z undo/redo · Hold Shift while drawing with pen/highlighter = straight line
 
-## Hinweise
-- Der Aufnahmeblitz von GNOME wird unterdrückt, indem die GNOME-Animationen nur für die Dauer der Aufnahme kurz ausgeschaltet werden.
-- Nach dem Kopieren bleibt der Prozess im Hintergrund, bis eine andere App etwas in die Zwischenablage kopiert.
+## Notes
+- GNOME's capture flash is suppressed by briefly turning off GNOME animations only for the duration of the capture.
+- After copying, the process stays in the background until another app copies something to the clipboard, so the image stays pasteable.
+- Wayland restrictions: pinning screenshots on top and scrolling capture are not available yet.
+
+## License
+MIT
