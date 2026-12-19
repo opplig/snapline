@@ -1279,6 +1279,46 @@ class App(Adw.Application):
         self.busy = False
         self.tray = None
         self.prefs_win = None
+        self.restarting = False
+        self.start_mtime = self.file_mtime()
+
+    @staticmethod
+    def file_mtime():
+        try:
+            return os.stat(os.path.abspath(__file__)).st_mtime
+        except OSError:
+            return None
+
+    def maybe_restart(self, args, cl):
+        """Wurde snapline.py seit dem Start geaendert (z.B. git pull), startet sich der Dienst
+        neu und fuehrt den Aufruf im neuen Code aus. Nur im Leerlauf, sonst bleibt der alte Code."""
+        now = self.file_mtime()
+        if self.restarting or now is None or now == self.start_mtime:
+            return False
+        if self.busy or self.clip_held or self.get_windows():
+            return False
+        new = ["--tray"] if self.tray else []
+        rest = [a for a in args if a != "--tray"]
+        if "--tray" in args and not rest:
+            pass
+        elif "--full" in rest or "-f" in rest:
+            new.append("--full")
+        else:
+            new.append("--area")
+        self.restarting = True
+        cl.set_exit_status(0)
+        n_user = len(sys.argv) - 1
+        base = sys.orig_argv[:len(sys.orig_argv) - n_user]
+
+        def go():
+            try:
+                os.execv(sys.executable, [sys.executable] + base[1:] + new)
+            except OSError as e:  # noqa: BLE001
+                print("Snapline: Neustart fehlgeschlagen:", e, file=sys.stderr)
+                self.restarting = False
+            return False
+        GLib.timeout_add(200, go)
+        return True
 
     def start_tray(self):
         if self.tray is None:
@@ -1296,9 +1336,12 @@ class App(Adw.Application):
 
     def do_command_line(self, cl):
         args = cl.get_arguments()[1:]
+        if not ("-h" in args or "--help" in args) and self.maybe_restart(args, cl):
+            return 0
         if "--tray" in args:
             self.start_tray()
-            return 0
+            if not ("--area" in args or "--full" in args):
+                return 0
         if "-h" in args or "--help" in args:
             cl.print_literal("snapline [--area | --full | --tray]\n  --area  Bereich aufziehen (Standard)\n  --full  ganzen Bildschirm im Editor öffnen\n  --tray  Symbol im Panel (Hintergrunddienst)\n")
             return 0

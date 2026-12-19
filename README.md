@@ -25,7 +25,7 @@ The installer installs missing packages (asks for sudo), creates the `snapline` 
 Then create a custom shortcut in GNOME Settings under Keyboard → Keyboard Shortcuts with the command `~/.local/bin/snapline --area` (e.g. Super+Shift+S). You can also set it later in Snapline's settings (Shortcuts tab).
 
 The panel icon requires the GNOME "AppIndicator" extension (preinstalled and enabled on Ubuntu). Start it with `snapline --tray` or by opening "Snapline" from the Activities overview. In its menu you can tick "Launch at login".
-After updating the files, quit the background service (menu → Quit) and start it again, otherwise the old version keeps running.
+After updating the files (e.g. `git pull`), the background service restarts itself with the new version the next time you use Snapline (as long as it is idle). If you move the project folder, run `install.sh` again so the `snapline` launcher points to the new location.
 
 ## Editor shortcuts
 A arrow · R rectangle · O ellipse · L line · P pen · T text · N number · H highlighter · B pixelate · I color picker
