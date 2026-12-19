@@ -17,6 +17,25 @@ cat > "$HOME/.local/share/applications/dev.snapline.Snapline.desktop" <<EOF
 Type=Application
 Name=Snapline
 Comment=Screenshot-Tool mit Editor
+Exec=$HOME/.local/bin/snapline --tray
+Icon=applets-screenshooter
+Terminal=false
+Categories=Utility;Graphics;
+StartupNotify=false
+Actions=Area;Full;
+
+[Desktop Action Area]
+Name=Ausschnitt aufnehmen
+Exec=$HOME/.local/bin/snapline --area
+
+[Desktop Action Full]
+Name=Ganzen Bildschirm aufnehmen
+Exec=$HOME/.local/bin/snapline --full
+EOF
+[Desktop Entry]
+Type=Application
+Name=Snapline
+Comment=Screenshot-Tool mit Editor
 Exec=$HOME/.local/bin/snapline
 Icon=applets-screenshooter
 Terminal=false
@@ -25,7 +44,8 @@ StartupNotify=false
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-echo "Fertig. Starten mit: snapline   (oder: snapline --full)"
+echo "Fertig. Panel-Symbol starten: snapline --tray   (oder \"Snapline\" in der Übersicht öffnen)"
+echo "Direkt aufnehmen: snapline   (Bereich)  /  snapline --full   (ganzer Bildschirm)"
 echo "Tipp: In den GNOME-Einstellungen unter Tastatur > Tastenkuerzel ein eigenes Kuerzel"
 echo "      mit dem Befehl '$HOME/.local/bin/snapline --area' anlegen, z.B. Super+Umschalt+S."
 echo "Falls ~/.local/bin nicht im PATH ist: einmal ab- und wieder anmelden."

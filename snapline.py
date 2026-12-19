@@ -2,6 +2,7 @@
 """Snapline - schlankes Screenshot-Tool mit Editor fuer GNOME/Wayland (GTK4 + libadwaita)."""
 import datetime
 import io
+import json
 import math
 import os
 import random
@@ -21,6 +22,30 @@ ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
 SAVE_DIR = os.path.expanduser("~/Pictures/Screenshots")
 PIXEL = 10  # Blockgroesse fuer Verpixeln
 DRAG_DIR = os.path.expanduser("~/.cache/snapline/drag")
+CONFIG = os.path.expanduser("~/.config/snapline/settings.json")
+DEFAULTS = {"save_dir": SAVE_DIR, "color": "#ed3333", "width": 4, "pixel": 10,
+            "suppress_flash": True, "ctrl_c_closes": False}
+S = dict(DEFAULTS)
+
+
+def load_settings():
+    try:
+        with open(CONFIG) as fh:
+            data = json.load(fh)
+        for k in DEFAULTS:
+            if k in data and isinstance(data[k], type(DEFAULTS[k])):
+                S[k] = data[k]
+    except (OSError, ValueError):
+        pass
+
+
+def save_settings():
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w") as fh:
+        json.dump(S, fh, indent=2)
+
+
+load_settings()
 
 
 # --------------------------------------------------------------------------
@@ -122,7 +147,7 @@ def draw_annotation(c, a, base):
         x, y = int(x), int(y)
         rw, rh = int(rw), int(rh)
         if rw >= 2 and rh >= 2:
-            tw, th = max(1, rw // PIXEL), max(1, rh // PIXEL)
+            tw, th = max(1, rw // S["pixel"]), max(1, rh // S["pixel"])
             tmp = cairo.ImageSurface(cairo.FORMAT_ARGB32, tw, th)
             tc = cairo.Context(tmp)
             tc.scale(tw / rw, th / rh)
@@ -356,8 +381,10 @@ class Editor(Adw.ApplicationWindow):
         self.app, self.base = app, base
         self.iw, self.ih = base.get_width(), base.get_height()
         self.annots, self.redo_stack, self.cur = [], [], None
-        self.tool, self.width = "arrow", 4
-        self.color = (0.93, 0.2, 0.2, 1.0)
+        self.tool, self.width = "arrow", S["width"]
+        _c = Gdk.RGBA()
+        _c.parse(S["color"])
+        self.color = (_c.red, _c.green, _c.blue, 1.0)
         self.view = (1, 0, 0)
         mon = Gdk.Display.get_default().get_monitors().get_item(0)
         self.sf = max(1, mon.get_scale_factor() if mon else 1)
@@ -406,6 +433,21 @@ class Editor(Adw.ApplicationWindow):
         pick = Gtk.Button(icon_name="snapline-eyedropper-symbolic", tooltip_text="Farbe vom Bildschirm wählen (I)")
         pick.connect("clicked", lambda *_: self.pick_color())
         header.set_title_widget(grip)
+        menu = Gio.Menu()
+        sec1 = Gio.Menu()
+        sec1.append("Screenshot Ausschnitt", "win.new-area")
+        sec1.append("Ganzer Bildschirm", "win.new-full")
+        sec2 = Gio.Menu()
+        sec2.append("Einstellungen", "win.prefs")
+        menu.append_section(None, sec1)
+        menu.append_section(None, sec2)
+        for name, cb in (("new-area", lambda *_: self.new_capture("area")),
+                         ("new-full", lambda *_: self.new_capture("full")),
+                         ("prefs", lambda *_: self.open_prefs())):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", cb)
+            self.add_action(act)
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü"))
         header.pack_end(copy)
         header.pack_end(save)
         header.pack_end(pick)
@@ -437,6 +479,7 @@ class Editor(Adw.ApplicationWindow):
         scale.set_draw_value(False)
         scale.set_tooltip_text("Stärke")
         scale.connect("value-changed", lambda s: setattr(self, "width", s.get_value()))
+        self.scale_w = scale
         bar.append(scale)
         view.add_top_bar(bar)
 
@@ -578,7 +621,7 @@ class Editor(Adw.ApplicationWindow):
         elif ctrl_m and name == "s":
             self.save()
         elif ctrl_m and name == "c":
-            self.copy()
+            self.copy_and_close() if S["ctrl_c_closes"] else self.copy()
         elif name in ("return", "kp_enter"):
             self.copy_and_close()
         elif name == "escape":
@@ -611,6 +654,36 @@ class Editor(Adw.ApplicationWindow):
         self.copy()
         self.close()
 
+    def new_capture(self, mode):
+        """Editor schliessen und neuen Screenshot starten (Editor soll nicht im Bild sein)."""
+        app = self.app
+        app.hold()
+        self.close()
+
+        def go():
+            app.capture(mode)
+            app.release()
+            return False
+
+        GLib.timeout_add(400, go)
+
+    def set_pref(self, key, val):
+        S[key] = val
+        save_settings()
+        if key == "width":
+            self.width = val
+            self.scale_w.set_value(val)
+        elif key == "color":
+            c = Gdk.RGBA()
+            c.parse(val)
+            self.color = (c.red, c.green, c.blue, 1.0)
+            self.color_btn.set_rgba(c)
+
+    def open_prefs(self):
+        dlg = Adw.PreferencesDialog(title="Einstellungen")
+        dlg.add(build_prefs_page(self, self.set_pref))
+        dlg.present(self)
+
     def drag_prepare(self, src, x, y):
         surf = self.final()
         png = surface_to_png(surf)
@@ -641,9 +714,9 @@ class Editor(Adw.ApplicationWindow):
             Gdk.ContentProvider.new_for_value(tex)])
 
     def save(self):
-        os.makedirs(SAVE_DIR, exist_ok=True)
+        os.makedirs(S["save_dir"], exist_ok=True)
         name = datetime.datetime.now().strftime("Snapline_%Y-%m-%d_%H-%M-%S.png")
-        path = os.path.join(SAVE_DIR, name)
+        path = os.path.join(S["save_dir"], name)
         self.final().write_to_png(path)
         self.toast("Gespeichert: " + name)
 
@@ -663,6 +736,285 @@ class Editor(Adw.ApplicationWindow):
 
 
 # --------------------------------------------------------------------------
+# Einstellungen (Seite fuer Editor-Dialog und Panel-Fenster)
+# --------------------------------------------------------------------------
+def apply_pref(key, val):
+    S[key] = val
+    save_settings()
+
+
+def build_prefs_page(parent, on_pref):
+    page = Adw.PreferencesPage()
+
+    g1 = Adw.PreferencesGroup(title="Aufnahme")
+    sw = Adw.SwitchRow(title="Aufnahmeblitz unterdrücken",
+                       subtitle="Schaltet die GNOME-Animationen nur für die Dauer der Aufnahme kurz aus")
+    sw.set_active(S["suppress_flash"])
+    sw.connect("notify::active", lambda r, _p: on_pref("suppress_flash", r.get_active()))
+    g1.add(sw)
+    sw2 = Adw.SwitchRow(title="Strg+C schließt das Fenster",
+                        subtitle="Sonst kopiert Strg+C nur, und das Fenster bleibt offen")
+    sw2.set_active(S["ctrl_c_closes"])
+    sw2.connect("notify::active", lambda r, _p: on_pref("ctrl_c_closes", r.get_active()))
+    g1.add(sw2)
+
+    g2 = Adw.PreferencesGroup(title="Editor")
+    colrow = Adw.ActionRow(title="Standardfarbe")
+    cbtn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(), valign=Gtk.Align.CENTER)
+    c0 = Gdk.RGBA()
+    c0.parse(S["color"])
+    cbtn.set_rgba(c0)
+
+    def on_color(b, _p):
+        c = b.get_rgba()
+        on_pref("color", "#%02x%02x%02x" % (round(c.red * 255), round(c.green * 255), round(c.blue * 255)))
+
+    cbtn.connect("notify::rgba", on_color)
+    colrow.add_suffix(cbtn)
+    g2.add(colrow)
+    wrow = Adw.SpinRow.new_with_range(1, 20, 1)
+    wrow.set_title("Standard-Strichstärke")
+    wrow.set_value(S["width"])
+    wrow.connect("notify::value", lambda r, _p: on_pref("width", int(r.get_value())))
+    g2.add(wrow)
+    prow = Adw.SpinRow.new_with_range(4, 40, 1)
+    prow.set_title("Blockgröße beim Verpixeln")
+    prow.set_value(S["pixel"])
+    prow.connect("notify::value", lambda r, _p: on_pref("pixel", int(r.get_value())))
+    g2.add(prow)
+
+    g3 = Adw.PreferencesGroup(title="Speichern")
+    frow = Adw.ActionRow(title="Speicherordner", subtitle=S["save_dir"])
+    fbtn = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Ordner wählen")
+
+    def choose(*_):
+        fd = Gtk.FileDialog(title="Speicherordner wählen")
+
+        def done(d, res):
+            try:
+                folder = d.select_folder_finish(res)
+            except GLib.Error:
+                return
+            if folder and folder.get_path():
+                on_pref("save_dir", folder.get_path())
+                frow.set_subtitle(folder.get_path())
+
+        fd.select_folder(parent, None, done)
+
+    fbtn.connect("clicked", choose)
+    frow.add_suffix(fbtn)
+    g3.add(frow)
+
+    for g in (g1, g2, g3):
+        page.add(g)
+    return page
+
+
+# --------------------------------------------------------------------------
+# Panel-Symbol (StatusNotifierItem + dbusmenu, reines D-Bus ohne Zusatzpakete)
+# --------------------------------------------------------------------------
+AUTOSTART = os.path.expanduser("~/.config/autostart/dev.snapline.Snapline.desktop")
+LAUNCHER = os.path.expanduser("~/.local/bin/snapline")
+
+SNI_XML = """<node><interface name="org.kde.StatusNotifierItem">
+<property name="Category" type="s" access="read"/><property name="Id" type="s" access="read"/>
+<property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
+<property name="WindowId" type="u" access="read"/><property name="IconName" type="s" access="read"/>
+<property name="IconPixmap" type="a(iiay)" access="read"/><property name="OverlayIconName" type="s" access="read"/>
+<property name="OverlayIconPixmap" type="a(iiay)" access="read"/><property name="AttentionIconName" type="s" access="read"/>
+<property name="AttentionIconPixmap" type="a(iiay)" access="read"/><property name="AttentionMovieName" type="s" access="read"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
+<property name="Menu" type="o" access="read"/><property name="IconThemePath" type="s" access="read"/>
+<method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+<signal name="NewIcon"/><signal name="NewStatus"><arg type="s"/></signal>
+</interface></node>"""
+
+MENU_XML = """<node><interface name="com.canonical.dbusmenu">
+<property name="Version" type="u" access="read"/><property name="TextDirection" type="s" access="read"/>
+<property name="Status" type="s" access="read"/><property name="IconThemePath" type="as" access="read"/>
+<method name="GetLayout"><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/>
+<arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/></method>
+<method name="GetGroupProperties"><arg type="ai" direction="in"/><arg type="as" direction="in"/>
+<arg type="a(ia{sv})" direction="out"/></method>
+<method name="GetProperty"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<method name="Event"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/>
+<arg type="u" direction="in"/></method>
+<method name="EventGroup"><arg type="a(isvu)" direction="in"/><arg type="ai" direction="out"/></method>
+<method name="AboutToShow"><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+<method name="AboutToShowGroup"><arg type="ai" direction="in"/><arg type="ai" direction="out"/>
+<arg type="ai" direction="out"/></method>
+<signal name="ItemsPropertiesUpdated"><arg type="a(ia{sv})"/><arg type="a(ias)"/></signal>
+<signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal>
+<signal name="ItemActivationRequested"><arg type="i"/><arg type="u"/></signal>
+</interface></node>"""
+
+MENU_SIGS = {"label": "s", "type": "s", "enabled": "b", "visible": "b", "toggle-type": "s",
+             "toggle-state": "i", "children-display": "s", "shortcut": "aas"}
+
+
+def autostart_enabled():
+    return os.path.exists(AUTOSTART)
+
+
+def set_autostart(on):
+    if on:
+        os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+        with open(AUTOSTART, "w") as fh:
+            fh.write("[Desktop Entry]\nType=Application\nName=Snapline\n"
+                     "Exec=%s --tray\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n" % LAUNCHER)
+    else:
+        try:
+            os.remove(AUTOSTART)
+        except OSError:
+            pass
+
+
+def tray_pixmaps():
+    """Weisses Auswahl-Symbol (gestrichelter Rahmen) in zwei Groessen als ARGB-Pixel."""
+    out = []
+    for size in (24, 48):
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+        c = cairo.Context(surf)
+        k = size / 24.0
+        c.scale(k, k)
+        c.set_source_rgba(1, 1, 1, 1)
+        c.set_line_width(2)
+        c.set_dash([3.2, 2.4])
+        c.rectangle(3.5, 4.5, 17, 15)
+        c.stroke()
+        c.set_dash([])
+        c.set_line_width(2.2)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.move_to(15, 15)
+        c.line_to(20.5, 20.5)
+        c.stroke()
+        raw = bytes(surf.get_data())
+        px = bytearray()
+        for i in range(0, len(raw), 4):
+            a = raw[i + 3]
+            px += bytes((a, 255, 255, 255) if a else (0, 0, 0, 0))
+        out.append((size, size, bytes(px)))
+    return out
+
+
+class Tray:
+    ITEMS = [
+        (1, {"label": "Ausschnitt aufnehmen", "shortcut": [["Super", "Shift", "s"]]}),
+        (2, {"label": "Ganzen Bildschirm aufnehmen"}),
+        (3, {"type": "separator"}),
+        (4, {"label": "Einstellungen"}),
+        (5, {"label": "Beim Anmelden starten", "toggle-type": "checkmark"}),
+        (6, {"type": "separator"}),
+        (7, {"label": "Beenden"}),
+    ]
+
+    def __init__(self, app):
+        self.app = app
+        self.revision = 1
+        self.pixmaps = tray_pixmaps()
+        self.conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.name = "org.freedesktop.StatusNotifierItem-%d-1" % os.getpid()
+        sni = Gio.DBusNodeInfo.new_for_xml(SNI_XML).interfaces[0]
+        menu = Gio.DBusNodeInfo.new_for_xml(MENU_XML).interfaces[0]
+        self.conn.register_object("/StatusNotifierItem", sni, self.sni_call, self.sni_get, lambda *a: False)
+        self.conn.register_object("/MenuBar", menu, self.menu_call, self.menu_get, lambda *a: False)
+        Gio.bus_own_name_on_connection(self.conn, self.name, Gio.BusNameOwnerFlags.NONE, None, None)
+        Gio.bus_watch_name_on_connection(self.conn, "org.kde.StatusNotifierWatcher",
+                                         Gio.BusNameWatcherFlags.NONE, self.on_watcher, None)
+
+    def on_watcher(self, conn, name, owner):
+        conn.call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+                  "RegisterStatusNotifierItem", GLib.Variant("(s)", (self.name,)), None,
+                  Gio.DBusCallFlags.NONE, -1, None, None)
+
+    # --- StatusNotifierItem ---
+    def sni_get(self, conn, sender, path, iface, prop):
+        pix = GLib.Variant("a(iiay)", self.pixmaps)
+        empty = GLib.Variant("a(iiay)", [])
+        table = {
+            "Category": GLib.Variant("s", "ApplicationStatus"), "Id": GLib.Variant("s", "snapline"),
+            "Title": GLib.Variant("s", "Snapline"), "Status": GLib.Variant("s", "Active"),
+            "WindowId": GLib.Variant("u", 0), "IconName": GLib.Variant("s", ""), "IconPixmap": pix,
+            "OverlayIconName": GLib.Variant("s", ""), "OverlayIconPixmap": empty,
+            "AttentionIconName": GLib.Variant("s", ""), "AttentionIconPixmap": empty,
+            "AttentionMovieName": GLib.Variant("s", ""),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "Snapline", "")),
+            "ItemIsMenu": GLib.Variant("b", True), "Menu": GLib.Variant("o", "/MenuBar"),
+            "IconThemePath": GLib.Variant("s", ""),
+        }
+        return table.get(prop)
+
+    def sni_call(self, conn, sender, path, iface, method, params, inv):
+        inv.return_value(None)
+
+    # --- dbusmenu ---
+    def props(self, item_id):
+        if item_id == 0:
+            raw = {"children-display": "submenu"}
+        else:
+            raw = dict(dict(self.ITEMS)[item_id])
+            if item_id == 5:
+                raw["toggle-state"] = 1 if autostart_enabled() else 0
+        return {k: GLib.Variant(MENU_SIGS[k], v) for k, v in raw.items()}
+
+    def layout(self, parent):
+        if parent == 0:
+            kids = [GLib.Variant("(ia{sv}av)", (i, self.props(i), [])) for i, _ in self.ITEMS]
+            return (0, self.props(0), kids)
+        return (parent, self.props(parent), [])
+
+    def menu_get(self, conn, sender, path, iface, prop):
+        return {"Version": GLib.Variant("u", 3), "TextDirection": GLib.Variant("s", "ltr"),
+                "Status": GLib.Variant("s", "normal"), "IconThemePath": GLib.Variant("as", [])}.get(prop)
+
+    def menu_call(self, conn, sender, path, iface, method, params, inv):
+        if method == "GetLayout":
+            parent = params.unpack()[0]
+            inv.return_value(GLib.Variant("(u(ia{sv}av))", (self.revision, self.layout(parent))))
+        elif method == "GetGroupProperties":
+            ids = params.unpack()[0] or [i for i, _ in self.ITEMS]
+            inv.return_value(GLib.Variant("(a(ia{sv}))", ([(i, self.props(i)) for i in ids],)))
+        elif method == "GetProperty":
+            item_id, name = params.unpack()
+            inv.return_value(GLib.Variant("(v)", (self.props(item_id)[name],)))
+        elif method == "Event":
+            item_id, event, _data, _ts = params.unpack()
+            if event == "clicked":
+                self.activate(item_id)
+            inv.return_value(None)
+        elif method == "EventGroup":
+            for item_id, event, _d, _t in params.unpack()[0]:
+                if event == "clicked":
+                    self.activate(item_id)
+            inv.return_value(GLib.Variant("(ai)", ([],)))
+        elif method == "AboutToShow":
+            inv.return_value(GLib.Variant("(b)", (False,)))
+        elif method == "AboutToShowGroup":
+            inv.return_value(GLib.Variant("(aiai)", ([], [])))
+        else:
+            inv.return_value(None)
+
+    def activate(self, item_id):
+        # kurze Verzoegerung, damit das Panel-Menue nicht im Screenshot landet
+        if item_id == 1:
+            GLib.timeout_add(450, lambda: (self.app.capture("area"), False)[1])
+        elif item_id == 2:
+            GLib.timeout_add(450, lambda: (self.app.capture("full"), False)[1])
+        elif item_id == 4:
+            GLib.idle_add(lambda: (self.app.show_prefs(), False)[1])
+        elif item_id == 5:
+            set_autostart(not autostart_enabled())
+            self.revision += 1
+            self.conn.emit_signal(None, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated",
+                                  GLib.Variant("(ui)", (self.revision, 0)))
+        elif item_id == 7:
+            GLib.idle_add(lambda: (self.app.quit(), False)[1])
+
+
+# --------------------------------------------------------------------------
 # App
 # --------------------------------------------------------------------------
 class App(Adw.Application):
@@ -670,11 +1022,29 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.clip_held = False
         self.busy = False
+        self.tray = None
+        self.prefs_win = None
+
+    def start_tray(self):
+        if self.tray is None:
+            self.hold()  # Hintergrunddienst: Prozess bleibt am Leben
+            self.tray = Tray(self)
+
+    def show_prefs(self):
+        if self.prefs_win is None:
+            win = Adw.PreferencesWindow(application=self, title="Snapline – Einstellungen", default_width=560, default_height=620)
+            win.add(build_prefs_page(win, apply_pref))
+            win.connect("close-request", lambda *_: setattr(self, "prefs_win", None) or False)
+            self.prefs_win = win
+        self.prefs_win.present()
 
     def do_command_line(self, cl):
         args = cl.get_arguments()[1:]
+        if "--tray" in args:
+            self.start_tray()
+            return 0
         if "-h" in args or "--help" in args:
-            cl.print_literal("snapline [--area | --full]\n  --area  Bereich aufziehen (Standard)\n  --full  ganzen Bildschirm im Editor öffnen\n")
+            cl.print_literal("snapline [--area | --full | --tray]\n  --area  Bereich aufziehen (Standard)\n  --full  ganzen Bildschirm im Editor öffnen\n  --tray  Symbol im Panel (Hintergrunddienst)\n")
             return 0
         self.capture("full" if ("--full" in args or "-f" in args) else "area")
         return 0
@@ -708,7 +1078,8 @@ class App(Adw.Application):
 
         try:
             animations_restore()  # Reste eines frueheren Absturzes aufraeumen
-            animations_off()
+            if S["suppress_flash"]:
+                animations_off()
             portal_call("Screenshot", {"interactive": GLib.Variant("b", False)}, done)
         except Exception as e:  # noqa: BLE001
             print("Snapline: Portal-Fehler:", e, file=sys.stderr)
