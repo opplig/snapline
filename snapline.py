@@ -25,7 +25,7 @@ DRAG_DIR = os.path.expanduser("~/.cache/snapline/drag")
 CONFIG = os.path.expanduser("~/.config/snapline/settings.json")
 DEFAULTS = {"save_dir": SAVE_DIR, "color": "#ed3333", "width": 4, "pixel": 10,
             "suppress_flash": True, "ctrl_c_closes": False,
-            "after_show": True, "after_copy": False, "after_save": False, "save_on_copy": False,
+            "close_after_drag": True, "after_show": True, "after_copy": False, "after_save": False, "save_on_copy": False,
             "magnifier": True, "format": "png", "filename": "Snapline_%Y-%m-%d_%H-%M-%S"}
 S = dict(DEFAULTS)
 
@@ -540,7 +540,7 @@ class Editor(Adw.ApplicationWindow):
         src = Gtk.DragSource()
         src.set_actions(Gdk.DragAction.COPY)
         src.connect("prepare", self.drag_prepare)
-        src.connect("drag-begin", lambda s, d: s.set_icon(self.drag_thumb, 8, 8) if self.drag_thumb else None)
+        src.connect("drag-begin", self.on_drag_begin)
         grip.add_controller(src)
         self.drag_thumb = None
         save = Gtk.Button(icon_name="document-save-symbolic", tooltip_text="Speichern (Strg+S)")
@@ -805,6 +805,12 @@ class Editor(Adw.ApplicationWindow):
             dlg.add(page)
         dlg.present(self)
 
+    def on_drag_begin(self, src, drag):
+        if self.drag_thumb:
+            src.set_icon(self.drag_thumb, 8, 8)
+        # Erfolgreich abgelegt -> Fenster schliessen
+        drag.connect("dnd-finished", lambda *_: S["close_after_drag"] and GLib.idle_add(lambda: (self.close(), False)[1]))
+
     def drag_prepare(self, src, x, y):
         surf = self.final()
         png = surface_to_png(surf)
@@ -966,6 +972,8 @@ def build_prefs_pages(parent, on_pref):
     general.add(g)
 
     g = Adw.PreferencesGroup(title="Editor")
+    g.add(switch_row("Nach dem Ziehen schließen", "Das Fenster schließt sich, sobald das Bild in einer anderen App abgelegt wurde",
+                     "close_after_drag", on_pref))
     g.add(switch_row("Strg+C schließt das Fenster", "Sonst kopiert Strg+C nur, und das Fenster bleibt offen",
                      "ctrl_c_closes", on_pref))
     colrow = Adw.ActionRow(title="Standardfarbe")

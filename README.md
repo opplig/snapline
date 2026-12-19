@@ -11,7 +11,7 @@ Schlankes Screenshot-Tool mit Editor für GNOME unter Wayland (GTK4 + libadwaita
 - Lupe beim Aufziehen des Bereichs (mit Koordinaten und Farbwert)
 - Speichern als PNG oder JPG, Dateiname per Vorlage (z. B. `Screenshot_%Y-%m-%d_%H-%M-%S`)
 - Einstellungen in Reitern (Allgemein, Speichern, Kürzel): Blitz, Strg+C-Verhalten, Standardfarbe/-stärke, Blockgröße, Speicherordner; Tastenkürzel direkt in Snapline ändern
-- Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen
+- Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen (Fenster schließt sich danach, abschaltbar)
 
 ## Installation (Ubuntu mit GNOME)
 Das Repository ist privat. Voraussetzung ist eine Einladung als Collaborator und die GitHub-CLI:
