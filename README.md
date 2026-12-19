@@ -7,6 +7,7 @@ Schlankes Screenshot-Tool mit Editor für GNOME unter Wayland (GTK4 + libadwaita
 - Editor: Pfeil, Rechteck, Ellipse, Linie, Stift, Text, Nummern, Textmarker, Verpixeln
 - Farbpipette für den Bildschirm, Strichstärke, Rückgängig/Wiederholen
 - Symbol im Panel oben rechts mit Menü (Ausschnitt, ganzer Bildschirm, Einstellungen, Beim Anmelden starten, Beenden), gestartet mit `snapline --tray`
+- Automatisch speichern (Aus / beim Kopieren / sofort nach der Aufnahme)
 - Einstellungen: Blitz unterdrücken, Strg+C-Verhalten, Standardfarbe/-stärke, Blockgröße, Speicherordner
 - Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen
 

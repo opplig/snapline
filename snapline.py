@@ -24,7 +24,7 @@ PIXEL = 10  # Blockgroesse fuer Verpixeln
 DRAG_DIR = os.path.expanduser("~/.cache/snapline/drag")
 CONFIG = os.path.expanduser("~/.config/snapline/settings.json")
 DEFAULTS = {"save_dir": SAVE_DIR, "color": "#ed3333", "width": 4, "pixel": 10,
-            "suppress_flash": True, "ctrl_c_closes": False}
+            "suppress_flash": True, "ctrl_c_closes": False, "auto_save": "off"}
 S = dict(DEFAULTS)
 
 
@@ -499,6 +499,12 @@ class Editor(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
+        self.saved_sig = None
+        if S["auto_save"] == "capture":
+            try:
+                self.save(quiet=True, raw=True)
+            except OSError as err:
+                print("Snapline: Autospeichern fehlgeschlagen:", err, file=sys.stderr)
 
     # --- Zustand ---
     def on_tool(self, btn, tid):
@@ -649,6 +655,11 @@ class Editor(Adw.ApplicationWindow):
         cb.set_content(Gdk.ContentProvider.new_for_value(tex))
         self.app.keep_alive_for_clipboard(cb)
         self.toast("Kopiert")
+        if S["auto_save"] == "copy":
+            try:
+                self.save(quiet=True)
+            except OSError as err:
+                print("Snapline: Autospeichern fehlgeschlagen:", err, file=sys.stderr)
 
     def copy_and_close(self):
         self.copy()
@@ -713,12 +724,22 @@ class Editor(Adw.ApplicationWindow):
             Gdk.ContentProvider.new_for_value(files),
             Gdk.ContentProvider.new_for_value(tex)])
 
-    def save(self):
+    def save(self, quiet=False, raw=False):
+        """Bild speichern. raw=True: Original ohne Markierungen. quiet: keine Meldung."""
+        sig = "raw" if raw else tuple(id(a) for a in self.annots)
+        if quiet and sig == self.saved_sig:
+            return  # genau dieser Stand ist schon gespeichert
         os.makedirs(S["save_dir"], exist_ok=True)
-        name = datetime.datetime.now().strftime("Snapline_%Y-%m-%d_%H-%M-%S.png")
-        path = os.path.join(S["save_dir"], name)
-        self.final().write_to_png(path)
-        self.toast("Gespeichert: " + name)
+        stamp = datetime.datetime.now().strftime("Snapline_%Y-%m-%d_%H-%M-%S")
+        path = os.path.join(S["save_dir"], stamp + ".png")
+        n = 2
+        while os.path.exists(path):
+            path = os.path.join(S["save_dir"], "%s_%d.png" % (stamp, n))
+            n += 1
+        (self.base if raw else self.final()).write_to_png(path)
+        self.saved_sig = sig
+        if not quiet:
+            self.toast("Gespeichert: " + os.path.basename(path))
 
     def pick_color(self):
         def result(code, res):
@@ -784,6 +805,13 @@ def build_prefs_page(parent, on_pref):
     g2.add(prow)
 
     g3 = Adw.PreferencesGroup(title="Speichern")
+    modes = [("off", "Aus"), ("copy", "Beim Kopieren"), ("capture", "Sofort nach der Aufnahme")]
+    arow = Adw.ComboRow(title="Automatisch speichern",
+                        subtitle="Beim Kopieren: das fertige Bild mit Markierungen. Sofort: das Original")
+    arow.set_model(Gtk.StringList.new([label for _k, label in modes]))
+    arow.set_selected(next((i for i, (k, _l) in enumerate(modes) if k == S["auto_save"]), 0))
+    arow.connect("notify::selected", lambda r, _p: on_pref("auto_save", modes[r.get_selected()][0]))
+    g3.add(arow)
     frow = Adw.ActionRow(title="Speicherordner", subtitle=S["save_dir"])
     fbtn = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Ordner wählen")
 
