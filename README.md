@@ -16,15 +16,12 @@ A lightweight screenshot tool with a built-in editor for GNOME on Wayland (GTK4 
 - Copy to clipboard (Ctrl+C; Enter copies and closes), save (Ctrl+S), drag and drop the image into other apps (the window closes afterwards, can be turned off)
 
 ## Installation (Ubuntu with GNOME)
-The repository is private. You need an invitation as a collaborator and the GitHub CLI:
-
 ```
-sudo apt install gh
-gh auth login        # GitHub.com -> HTTPS -> sign in via browser
-gh repo clone opplig/snapline
+git clone https://github.com/opplig/snapline.git
 cd snapline
 ./install.sh
 ```
+The installer installs missing packages (asks for sudo), creates the `snapline` command and the launcher entry.
 Then create a custom shortcut in GNOME Settings under Keyboard → Keyboard Shortcuts with the command `~/.local/bin/snapline --area` (e.g. Super+Shift+S). You can also set it later in Snapline's settings (Shortcuts tab).
 
 The panel icon requires the GNOME "AppIndicator" extension (preinstalled and enabled on Ubuntu). Start it with `snapline --tray` or by opening "Snapline" from the Activities overview. In its menu you can tick "Launch at login".
