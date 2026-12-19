@@ -1,0 +1,25 @@
+# Snapline
+
+Schlankes Screenshot-Tool mit Editor für GNOME unter Wayland (GTK4 + libadwaita), inspiriert von Shottr.
+
+## Funktionen
+- Bereich aufziehen (`snapline`) oder ganzen Bildschirm (`snapline --full`)
+- Editor: Pfeil, Rechteck, Ellipse, Linie, Stift, Text, Nummern, Textmarker, Verpixeln
+- Farbpipette für den Bildschirm, Strichstärke, Rückgängig/Wiederholen
+- Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen
+
+## Installation (Ubuntu mit GNOME)
+```
+git clone <REPO-URL> snapline
+cd snapline
+./install.sh
+```
+Danach in den GNOME-Einstellungen unter Tastatur → Tastenkürzel ein eigenes Kürzel mit dem Befehl `~/.local/bin/snapline --area` anlegen (z. B. Super+Umschalt+S).
+
+## Kürzel im Editor
+A Pfeil · R Rechteck · O Ellipse · L Linie · P Stift · T Text · N Nummer · H Marker · B Verpixeln · I Pipette
+Strg+Z / Strg+Umschalt+Z Rückgängig/Wiederholen · Umschalt beim Malen = gerade Linie
+
+## Hinweise
+- Der Aufnahmeblitz von GNOME wird unterdrückt, indem die GNOME-Animationen nur für die Dauer der Aufnahme kurz ausgeschaltet werden.
+- Nach dem Kopieren bleibt der Prozess im Hintergrund, bis eine andere App etwas in die Zwischenablage kopiert.
