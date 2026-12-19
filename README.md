@@ -9,8 +9,12 @@ Schlankes Screenshot-Tool mit Editor für GNOME unter Wayland (GTK4 + libadwaita
 - Kopieren in die Zwischenablage (Strg+C, Enter kopiert und schließt), Speichern (Strg+S), Bild per Drag & Drop in andere Apps ziehen
 
 ## Installation (Ubuntu mit GNOME)
+Das Repository ist privat. Voraussetzung ist eine Einladung als Collaborator und die GitHub-CLI:
+
 ```
-git clone <REPO-URL> snapline
+sudo apt install gh
+gh auth login        # GitHub.com -> HTTPS -> im Browser anmelden
+gh repo clone opplig/snapline
 cd snapline
 ./install.sh
 ```
