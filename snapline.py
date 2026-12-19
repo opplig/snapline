@@ -603,7 +603,7 @@ class Editor(Adw.ApplicationWindow):
         """Fertiges Bild (mit Markierungen) in die Zwischenablage, Fenster bleibt offen."""
         tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(surface_to_png(self.final())))
         cb = self.get_display().get_clipboard()
-        cb.set_texture(tex)
+        cb.set_content(Gdk.ContentProvider.new_for_value(tex))
         self.app.keep_alive_for_clipboard(cb)
         self.toast("Kopiert")
 
