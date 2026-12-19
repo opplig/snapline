@@ -24,7 +24,9 @@ PIXEL = 10  # Blockgroesse fuer Verpixeln
 DRAG_DIR = os.path.expanduser("~/.cache/snapline/drag")
 CONFIG = os.path.expanduser("~/.config/snapline/settings.json")
 DEFAULTS = {"save_dir": SAVE_DIR, "color": "#ed3333", "width": 4, "pixel": 10,
-            "suppress_flash": True, "ctrl_c_closes": False, "auto_save": "off"}
+            "suppress_flash": True, "ctrl_c_closes": False,
+            "after_show": True, "after_copy": False, "after_save": False, "save_on_copy": False,
+            "magnifier": True, "format": "png", "filename": "Snapline_%Y-%m-%d_%H-%M-%S"}
 S = dict(DEFAULTS)
 
 
@@ -35,6 +37,12 @@ def load_settings():
         for k in DEFAULTS:
             if k in data and isinstance(data[k], type(DEFAULTS[k])):
                 S[k] = data[k]
+        # Migration der frueheren Einstellung "auto_save"
+        old = data.get("auto_save")
+        if old == "capture" and "after_save" not in data:
+            S["after_save"] = True
+        elif old == "copy" and "save_on_copy" not in data:
+            S["save_on_copy"] = True
     except (OSError, ValueError):
         pass
 
@@ -199,6 +207,102 @@ def fit(iw, ih, w, h, max_scale):
     s = max(0.01, min(max_scale, (w - 16) / max(iw, 1), (h - 16) / max(ih, 1)))
     return s, (w - iw * s) / 2, (h - ih * s) / 2
 
+def unique_path(folder, stem, ext):
+    path = os.path.join(folder, "%s.%s" % (stem, ext))
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, "%s_%d.%s" % (stem, n, ext))
+        n += 1
+    return path
+
+
+def make_stem():
+    now = datetime.datetime.now()
+    try:
+        stem = now.strftime(S["filename"].strip() or DEFAULTS["filename"])
+    except ValueError:
+        stem = now.strftime(DEFAULTS["filename"])
+    stem = stem.replace("/", "_").replace("\0", "").strip()
+    return stem or now.strftime(DEFAULTS["filename"])
+
+
+def write_image(surf, path):
+    if path.lower().endswith((".jpg", ".jpeg")):
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(surface_to_png(surf)))
+        pb = GdkPixbuf.Pixbuf.new_from_stream(stream, None)
+        pb.savev(path, "jpeg", ["quality"], ["92"])
+    else:
+        surf.write_to_png(path)
+
+
+def save_surface(surf):
+    os.makedirs(S["save_dir"], exist_ok=True)
+    path = unique_path(S["save_dir"], make_stem(), "jpg" if S["format"] == "jpg" else "png")
+    write_image(surf, path)
+    return path
+
+
+def copy_surface(display, surf):
+    tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(surface_to_png(surf)))
+    cb = display.get_clipboard()
+    cb.set_content(Gdk.ContentProvider.new_for_value(tex))
+    return cb
+
+
+def draw_lens(cr, surf, view, mx, my, w, h):
+    """Lupe neben dem Mauszeiger: 8-fach vergroessert, mit Koordinaten und Farbwert."""
+    s, ox, oy = view
+    iw, ih = surf.get_width(), surf.get_height()
+    ix, iy = int((mx - ox) / s), int((my - oy) / s)
+    if not (0 <= ix < iw and 0 <= iy < ih):
+        return
+    rad, zoom = 64, 8
+    cx, cy = mx + 30 + rad, my + 30 + rad
+    if cx + rad + 4 > w:
+        cx = mx - 30 - rad
+    if cy + rad + 40 > h:
+        cy = my - 30 - rad - 24
+    cr.save()
+    cr.arc(cx, cy, rad, 0, 2 * math.pi)
+    cr.clip()
+    cr.set_source_rgb(0.1, 0.1, 0.1)
+    cr.paint()
+    cr.translate(cx, cy)
+    cr.scale(zoom, zoom)
+    cr.translate(-(ix + 0.5), -(iy + 0.5))
+    cr.set_source_surface(surf, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_NEAREST)
+    cr.paint()
+    cr.restore()
+    cr.set_line_width(1)
+    cr.set_source_rgba(0, 0, 0, 0.9)
+    cr.rectangle(cx - zoom / 2 - 0.5, cy - zoom / 2 - 0.5, zoom + 1, zoom + 1)
+    cr.stroke()
+    cr.set_source_rgba(1, 1, 1, 0.95)
+    cr.rectangle(cx - zoom / 2 + 0.5, cy - zoom / 2 + 0.5, zoom - 1, zoom - 1)
+    cr.stroke()
+    cr.arc(cx, cy, rad, 0, 2 * math.pi)
+    cr.set_source_rgba(0, 0, 0, 0.75)
+    cr.set_line_width(4)
+    cr.stroke_preserve()
+    cr.set_source_rgba(1, 1, 1, 1)
+    cr.set_line_width(1.5)
+    cr.stroke()
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    off = iy * stride + ix * 4
+    label = "%d, %d   #%02X%02X%02X" % (ix, iy, data[off + 2], data[off + 1], data[off])
+    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(12)
+    ext = cr.text_extents(label)
+    lx, ly = cx - ext.width / 2, cy + rad + 20
+    cr.set_source_rgba(0, 0, 0, 0.78)
+    cr.rectangle(lx - 7, ly - ext.height - 5, ext.width + 14, ext.height + 11)
+    cr.fill()
+    cr.set_source_rgba(1, 1, 1, 1)
+    cr.move_to(lx, ly)
+    cr.show_text(label)
+
 
 # --------------------------------------------------------------------------
 # Portal (Screenshot, Farbwahl)
@@ -275,11 +379,21 @@ class Selector(Gtk.Window):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
+        self.mouse = None
+        mot = Gtk.EventControllerMotion()
+        mot.connect("motion", self.on_motion)
+        mot.connect("leave", lambda *_: (setattr(self, "mouse", None), self.area.queue_draw()))
+        self.area.add_controller(mot)
         self.fullscreen()
 
     def to_img(self, x, y):
         s, ox, oy = self.view
         return (min(max((x - ox) / s, 0), self.iw), min(max((y - oy) / s, 0), self.ih))
+
+    def on_motion(self, ctrl, x, y):
+        self.mouse = (x, y)
+        if S["magnifier"]:
+            self.area.queue_draw()
 
     def on_begin(self, g, x, y):
         self.start = self.to_img(x, y)
@@ -313,7 +427,7 @@ class Selector(Gtk.Window):
         return False
 
     def finish(self, x, y, w, h):
-        Editor(self.app, crop(self.surf, x, y, w, h)).present()
+        self.app.process_capture(crop(self.surf, x, y, w, h))
         self.close()
 
     def on_draw(self, area, cr, w, h):
@@ -357,6 +471,8 @@ class Selector(Gtk.Window):
             cr.set_source_rgba(1, 1, 1, 1)
             cr.move_to(lx + 6, ly)
             cr.show_text(label)
+        if S["magnifier"] and self.mouse:
+            draw_lens(cr, self.surf, self.view, self.mouse[0], self.mouse[1], w, h)
 
 
 # --------------------------------------------------------------------------
@@ -500,11 +616,6 @@ class Editor(Adw.ApplicationWindow):
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
         self.saved_sig = None
-        if S["auto_save"] == "capture":
-            try:
-                self.save(quiet=True, raw=True)
-            except OSError as err:
-                print("Snapline: Autospeichern fehlgeschlagen:", err, file=sys.stderr)
 
     # --- Zustand ---
     def on_tool(self, btn, tid):
@@ -650,16 +761,14 @@ class Editor(Adw.ApplicationWindow):
 
     def copy(self):
         """Fertiges Bild (mit Markierungen) in die Zwischenablage, Fenster bleibt offen."""
-        tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(surface_to_png(self.final())))
-        cb = self.get_display().get_clipboard()
-        cb.set_content(Gdk.ContentProvider.new_for_value(tex))
+        cb = copy_surface(self.get_display(), self.final())
         self.app.keep_alive_for_clipboard(cb)
         self.toast("Kopiert")
-        if S["auto_save"] == "copy":
+        if S["save_on_copy"]:
             try:
                 self.save(quiet=True)
             except OSError as err:
-                print("Snapline: Autospeichern fehlgeschlagen:", err, file=sys.stderr)
+                print("Snapline: Speichern fehlgeschlagen:", err, file=sys.stderr)
 
     def copy_and_close(self):
         self.copy()
@@ -692,7 +801,8 @@ class Editor(Adw.ApplicationWindow):
 
     def open_prefs(self):
         dlg = Adw.PreferencesDialog(title="Einstellungen")
-        dlg.add(build_prefs_page(self, self.set_pref))
+        for page in build_prefs_pages(self, self.set_pref):
+            dlg.add(page)
         dlg.present(self)
 
     def drag_prepare(self, src, x, y):
@@ -729,14 +839,7 @@ class Editor(Adw.ApplicationWindow):
         sig = "raw" if raw else tuple(id(a) for a in self.annots)
         if quiet and sig == self.saved_sig:
             return  # genau dieser Stand ist schon gespeichert
-        os.makedirs(S["save_dir"], exist_ok=True)
-        stamp = datetime.datetime.now().strftime("Snapline_%Y-%m-%d_%H-%M-%S")
-        path = os.path.join(S["save_dir"], stamp + ".png")
-        n = 2
-        while os.path.exists(path):
-            path = os.path.join(S["save_dir"], "%s_%d.png" % (stamp, n))
-            n += 1
-        (self.base if raw else self.final()).write_to_png(path)
+        path = save_surface(self.base if raw else self.final())
         self.saved_sig = sig
         if not quiet:
             self.toast("Gespeichert: " + os.path.basename(path))
@@ -764,22 +867,107 @@ def apply_pref(key, val):
     save_settings()
 
 
-def build_prefs_page(parent, on_pref):
-    page = Adw.PreferencesPage()
+KB_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
+KB_ITEM = KB_SCHEMA + ".custom-keybinding"
+KB_BASE = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/"
+MODIFIER_KEYS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R",
+                 "Meta_L", "Meta_R", "Hyper_L", "Hyper_R", "ISO_Level3_Shift", "Caps_Lock", "Num_Lock"}
 
-    g1 = Adw.PreferencesGroup(title="Aufnahme")
-    sw = Adw.SwitchRow(title="Aufnahmeblitz unterdrücken",
-                       subtitle="Schaltet die GNOME-Animationen nur für die Dauer der Aufnahme kurz aus")
-    sw.set_active(S["suppress_flash"])
-    sw.connect("notify::active", lambda r, _p: on_pref("suppress_flash", r.get_active()))
-    g1.add(sw)
-    sw2 = Adw.SwitchRow(title="Strg+C schließt das Fenster",
-                        subtitle="Sonst kopiert Strg+C nur, und das Fenster bleibt offen")
-    sw2.set_active(S["ctrl_c_closes"])
-    sw2.connect("notify::active", lambda r, _p: on_pref("ctrl_c_closes", r.get_active()))
-    g1.add(sw2)
 
-    g2 = Adw.PreferencesGroup(title="Editor")
+def kb_available():
+    src = Gio.SettingsSchemaSource.get_default()
+    return bool(src and src.lookup(KB_SCHEMA, True) and src.lookup(KB_ITEM, True))
+
+
+def kb_find(arg):
+    """Pfad des eigenen GNOME-Kuerzels, dessen Befehl auf 'snapline <arg>' endet."""
+    for p in Gio.Settings.new(KB_SCHEMA).get_strv("custom-keybindings"):
+        it = Gio.Settings.new_with_path(KB_ITEM, p)
+        if it.get_string("command").strip().endswith("snapline " + arg):
+            return p
+    return None
+
+
+def kb_get(arg):
+    p = kb_find(arg)
+    return Gio.Settings.new_with_path(KB_ITEM, p).get_string("binding") if p else ""
+
+
+def kb_set(arg, name, binding):
+    p = kb_find(arg)
+    if not p:
+        p = KB_BASE + "snapline-" + arg.strip("-") + "/"
+        st = Gio.Settings.new(KB_SCHEMA)
+        st.set_strv("custom-keybindings", list(st.get_strv("custom-keybindings")) + [p])
+    it = Gio.Settings.new_with_path(KB_ITEM, p)
+    it.set_string("name", name)
+    it.set_string("command", LAUNCHER + " " + arg)
+    it.set_string("binding", binding)
+    Gio.Settings.sync()
+
+
+def accel_label(binding):
+    if not binding:
+        return "nicht belegt"
+    ok, key, mods = Gtk.accelerator_parse(binding)
+    return Gtk.accelerator_get_label(key, mods) if ok else binding
+
+
+def ask_shortcut(parent, title, on_done):
+    dlg = Adw.AlertDialog(heading=title, body="Drücke die neue Tastenkombination.\nEsc bricht ab.")
+    dlg.add_response("cancel", "Abbrechen")
+    keys = Gtk.EventControllerKey()
+
+    def pressed(ctrl, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            dlg.close()
+            return True
+        if (Gdk.keyval_name(keyval) or "") in MODIFIER_KEYS:
+            return True
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        if not mods:
+            return True
+        accel = Gtk.accelerator_name(Gdk.keyval_to_lower(keyval), mods)
+        dlg.close()
+        on_done(accel)
+        return True
+
+    keys.connect("key-pressed", pressed)
+    dlg.add_controller(keys)
+    dlg.present(parent)
+
+
+def switch_row(title, subtitle, key, on_pref):
+    r = Adw.SwitchRow(title=title, subtitle=subtitle)
+    r.set_active(S[key])
+    r.connect("notify::active", lambda w, _p: on_pref(key, w.get_active()))
+    return r
+
+
+def build_prefs_pages(parent, on_pref):
+    # ---------------- Allgemein ----------------
+    general = Adw.PreferencesPage(title="Allgemein", icon_name="preferences-system-symbolic")
+    g = Adw.PreferencesGroup(title="Nach dem Screenshot", description="Was nach der Aufnahme automatisch passiert")
+    g.add(switch_row("Editor öffnen", "", "after_show", on_pref))
+    g.add(switch_row("In Zwischenablage kopieren", "", "after_copy", on_pref))
+    g.add(switch_row("Speichern", "Das Original ohne Markierungen", "after_save", on_pref))
+    general.add(g)
+
+    g = Adw.PreferencesGroup(title="Aufnahme")
+    g.add(switch_row("Aufnahmeblitz unterdrücken",
+                     "Schaltet die GNOME-Animationen nur für die Dauer der Aufnahme kurz aus",
+                     "suppress_flash", on_pref))
+    g.add(switch_row("Lupe beim Aufziehen", "Vergrößerung mit Koordinaten und Farbwert am Mauszeiger",
+                     "magnifier", on_pref))
+    auto = Adw.SwitchRow(title="Beim Anmelden starten", subtitle="Startet das Panel-Symbol automatisch")
+    auto.set_active(autostart_enabled())
+    auto.connect("notify::active", lambda w, _p: set_autostart(w.get_active()))
+    g.add(auto)
+    general.add(g)
+
+    g = Adw.PreferencesGroup(title="Editor")
+    g.add(switch_row("Strg+C schließt das Fenster", "Sonst kopiert Strg+C nur, und das Fenster bleibt offen",
+                     "ctrl_c_closes", on_pref))
     colrow = Adw.ActionRow(title="Standardfarbe")
     cbtn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(), valign=Gtk.Align.CENTER)
     c0 = Gdk.RGBA()
@@ -792,26 +980,22 @@ def build_prefs_page(parent, on_pref):
 
     cbtn.connect("notify::rgba", on_color)
     colrow.add_suffix(cbtn)
-    g2.add(colrow)
+    g.add(colrow)
     wrow = Adw.SpinRow.new_with_range(1, 20, 1)
     wrow.set_title("Standard-Strichstärke")
     wrow.set_value(S["width"])
     wrow.connect("notify::value", lambda r, _p: on_pref("width", int(r.get_value())))
-    g2.add(wrow)
+    g.add(wrow)
     prow = Adw.SpinRow.new_with_range(4, 40, 1)
     prow.set_title("Blockgröße beim Verpixeln")
     prow.set_value(S["pixel"])
     prow.connect("notify::value", lambda r, _p: on_pref("pixel", int(r.get_value())))
-    g2.add(prow)
+    g.add(prow)
+    general.add(g)
 
-    g3 = Adw.PreferencesGroup(title="Speichern")
-    modes = [("off", "Aus"), ("copy", "Beim Kopieren"), ("capture", "Sofort nach der Aufnahme")]
-    arow = Adw.ComboRow(title="Automatisch speichern",
-                        subtitle="Beim Kopieren: das fertige Bild mit Markierungen. Sofort: das Original")
-    arow.set_model(Gtk.StringList.new([label for _k, label in modes]))
-    arow.set_selected(next((i for i, (k, _l) in enumerate(modes) if k == S["auto_save"]), 0))
-    arow.connect("notify::selected", lambda r, _p: on_pref("auto_save", modes[r.get_selected()][0]))
-    g3.add(arow)
+    # ---------------- Speichern ----------------
+    save = Adw.PreferencesPage(title="Speichern", icon_name="document-save-symbolic")
+    g = Adw.PreferencesGroup(title="Ablage")
     frow = Adw.ActionRow(title="Speicherordner", subtitle=S["save_dir"])
     fbtn = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Ordner wählen")
 
@@ -831,11 +1015,46 @@ def build_prefs_page(parent, on_pref):
 
     fbtn.connect("clicked", choose)
     frow.add_suffix(fbtn)
-    g3.add(frow)
+    g.add(frow)
+    fmt = Adw.ComboRow(title="Dateiformat")
+    fmt.set_model(Gtk.StringList.new(["PNG", "JPG"]))
+    fmt.set_selected(1 if S["format"] == "jpg" else 0)
+    fmt.connect("notify::selected", lambda r, _p: on_pref("format", "jpg" if r.get_selected() == 1 else "png"))
+    g.add(fmt)
+    name = Adw.EntryRow(title="Dateiname (ohne Endung)")
+    name.set_text(S["filename"])
+    name.connect("changed", lambda r: on_pref("filename", r.get_text()))
+    g.add(name)
+    save.add(g)
+    g = Adw.PreferencesGroup(title="Vorlage für den Dateinamen",
+                             description="Datum und Uhrzeit mit %Y (Jahr), %m (Monat), %d (Tag), %H (Stunde), "
+                                         "%M (Minute), %S (Sekunde). Beispiel: Screenshot_%Y-%m-%d_%H-%M-%S")
+    g.add(switch_row("Beim Kopieren im Editor speichern", "Speichert das fertige Bild mit Markierungen",
+                     "save_on_copy", on_pref))
+    save.add(g)
 
-    for g in (g1, g2, g3):
-        page.add(g)
-    return page
+    # ---------------- Kuerzel ----------------
+    keys = Adw.PreferencesPage(title="Kürzel", icon_name="input-keyboard-symbolic")
+    g = Adw.PreferencesGroup(title="Tastenkürzel",
+                             description="Gelten systemweit und werden in den GNOME-Einstellungen eingetragen")
+    if kb_available():
+        for arg, title in (("--area", "Ausschnitt aufnehmen"), ("--full", "Ganzen Bildschirm aufnehmen")):
+            row = Adw.ActionRow(title=title, subtitle=accel_label(kb_get(arg)))
+            btn = Gtk.Button(label="Ändern", valign=Gtk.Align.CENTER)
+
+            def change(_b, arg=arg, title=title, row=row):
+                def done(accel):
+                    kb_set(arg, "Snapline " + title, accel)
+                    row.set_subtitle(accel_label(accel))
+                ask_shortcut(parent, title, done)
+
+            btn.connect("clicked", change)
+            row.add_suffix(btn)
+            g.add(row)
+    else:
+        g.add(Adw.ActionRow(title="Nicht verfügbar", subtitle="GNOME-Tastenkürzel wurden nicht gefunden"))
+    keys.add(g)
+    return [general, save, keys]
 
 
 # --------------------------------------------------------------------------
@@ -1061,7 +1280,8 @@ class App(Adw.Application):
     def show_prefs(self):
         if self.prefs_win is None:
             win = Adw.PreferencesWindow(application=self, title="Snapline – Einstellungen", default_width=560, default_height=620)
-            win.add(build_prefs_page(win, apply_pref))
+            for page in build_prefs_pages(win, apply_pref):
+                win.add(page)
             win.connect("close-request", lambda *_: setattr(self, "prefs_win", None) or False)
             self.prefs_win = win
         self.prefs_win.present()
@@ -1096,7 +1316,7 @@ class App(Adw.Application):
                 except OSError:
                     pass
                 if mode == "full":
-                    Editor(self, surf).present()
+                    self.process_capture(surf)
                 else:
                     Selector(self, surf).present()
             except Exception as e:  # noqa: BLE001
@@ -1114,6 +1334,33 @@ class App(Adw.Application):
             animations_restore()
             self.busy = False
             self.release()
+
+    def notify(self, text):
+        try:
+            n = Gio.Notification.new("Snapline")
+            n.set_body(text)
+            self.send_notification("snapline-capture", n)
+        except Exception as err:  # noqa: BLE001
+            print("Snapline: Benachrichtigung fehlgeschlagen:", err, file=sys.stderr)
+        self.hold()  # Meldung noch zustellen lassen, dann beenden
+        GLib.timeout_add(1500, lambda: (self.release(), False)[1])
+
+    def process_capture(self, surf):
+        """Nach der Aufnahme: je nach Einstellung kopieren, speichern, Editor zeigen."""
+        msgs = []
+        if S["after_copy"]:
+            cb = copy_surface(Gdk.Display.get_default(), surf)
+            self.keep_alive_for_clipboard(cb)
+            msgs.append("In die Zwischenablage kopiert")
+        if S["after_save"]:
+            try:
+                msgs.append("Gespeichert: " + os.path.basename(save_surface(surf)))
+            except OSError as err:
+                msgs.append("Speichern fehlgeschlagen: %s" % err)
+        if S["after_show"] or not msgs:
+            Editor(self, surf).present()
+        else:
+            self.notify(". ".join(msgs))
 
     def keep_alive_for_clipboard(self, cb):
         """Prozess am Leben halten, solange unser Bild in der Zwischenablage liegt."""
