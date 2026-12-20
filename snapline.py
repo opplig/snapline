@@ -536,6 +536,24 @@ def texture_of(surf):
     return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, GLib.Bytes.new(raw), w * 4)
 
 
+def draw_texture(snap, tex, x, y, iw, ih, s, ds):
+    """Bild bei (x, y) im Massstab s zeichnen. ds = Bildschirmskalierung (z.B. 1.7).
+    Gezeichnet wird in echten Bildschirmpixeln: mit Rechtecken in logischen Einheiten verstuemmelt
+    GTK bei gebrochener Skalierung die Schrift."""
+    z = s * ds  # Bildschirmpixel je Bildpixel
+    snap.save()
+    snap.translate(Graphene.Point().init(x, y))
+    snap.scale(1 / ds, 1 / ds)
+    rect = grect(0, 0, iw * z, ih * z)
+    if z >= 2.999 or (z >= 1.999 and abs(z - round(z)) < 0.001):
+        snap.append_scaled_texture(tex, Gsk.ScalingFilter.NEAREST, rect)  # harte Pixel beim Vergroessern
+    elif z < 0.5:
+        snap.append_scaled_texture(tex, Gsk.ScalingFilter.TRILINEAR, rect)
+    else:
+        snap.append_texture(tex, rect)
+    snap.restore()
+
+
 def grect(x, y, w, h):
     return Graphene.Rect().init(x, y, w, h)
 
@@ -773,7 +791,7 @@ class Selector(Gtk.Window):
         s = min(w / self.iw, h / self.ih)
         self.view = (s, (w - self.iw * s) / 2, (h - self.ih * s) / 2)
         s, ox, oy = self.view
-        snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.LINEAR, grect(ox, oy, self.iw * s, self.ih * s))
+        draw_texture(snap, self.tex, ox, oy, self.iw, self.ih, s, self.get_surface().get_scale())
         if self.sel:
             x0, y0, x1, y1 = self.sel
             x, y = min(x0, x1), min(y0, y1)
@@ -856,8 +874,7 @@ class Picker(Gtk.Window):
         iw, ih = self.surf.get_width(), self.surf.get_height()
         s = min(w / iw, h / ih)
         self.view = (s, (w - iw * s) / 2, (h - ih * s) / 2)
-        snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.LINEAR,
-                                   grect(self.view[1], self.view[2], iw * s, ih * s))
+        draw_texture(snap, self.tex, self.view[1], self.view[2], iw, ih, s, self.get_surface().get_scale())
         if self.mouse:
             mx, my = self.mouse
             cr = snap.append_cairo(grect(mx - 270, my - 330, 540, 660))
@@ -1237,6 +1254,18 @@ class Editor(Adw.ApplicationWindow):
         surf = self.get_surface()
         return surf.get_scale() if surf else self.sf
 
+    def snap_to_device(self, x, y):
+        """Punkt der Zeichenflaeche auf ein ganzes Bildschirmpixel legen. Gezaehlt wird ab der
+        Fensterflaeche: bei 170 % liegt die Zeichenflaeche selbst meist zwischen zwei Pixeln."""
+        ds = self.device_scale()
+        bx = by = 0.0
+        if self.get_surface():
+            ok, pt = self.area.compute_point(self, Graphene.Point().init(0, 0))
+            if ok:
+                tx, ty = self.get_surface_transform()
+                bx, by = tx + pt.x, ty + pt.y
+        return round((bx + x) * ds) / ds - bx, round((by + y) * ds) / ds - by
+
     def layout_view(self, w, h):
         """(Massstab, x, y) des Bildes in der Zeichenflaeche."""
         ds = self.device_scale()
@@ -1247,7 +1276,7 @@ class Editor(Adw.ApplicationWindow):
             cw, ch = self.iw * s + 2 * PAD, self.ih * s + 2 * PAD
             ox = PAD - self.hadj.get_value() if cw > w else (w - self.iw * s) / 2
             oy = PAD - self.vadj.get_value() if ch > h else (h - self.ih * s) / 2
-        return s, round(ox * ds) / ds, round(oy * ds) / ds  # auf ganze Bildschirmpixel
+        return (s, *self.snap_to_device(ox, oy))
 
     def update_scroll(self):
         w, h = self.area.get_width(), self.area.get_height()
@@ -1308,9 +1337,7 @@ class Editor(Adw.ApplicationWindow):
         if self.zoom_label.get_text() != percent:
             GLib.idle_add(lambda: (self.zoom_label.set_text(percent), False)[1])
         self.schedule_info()
-        sharp = s * self.device_scale() >= 0.999
-        snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.NEAREST if sharp else Gsk.ScalingFilter.TRILINEAR,
-                                   grect(ox, oy, self.iw * s, self.ih * s))
+        draw_texture(snap, self.tex, ox, oy, self.iw, self.ih, s, self.device_scale())
         shapes = self.annots + ([self.cur] if self.cur else [])
         if not shapes:
             return
@@ -1326,6 +1353,7 @@ class Editor(Adw.ApplicationWindow):
         right, bottom = min(w, math.ceil(ox + x1 * s)), min(h, math.ceil(oy + y1 * s))
         if right <= left or bottom <= top:
             return
+        left, top = self.snap_to_device(left, top)
         cr = snap.append_cairo(grect(left, top, right - left, bottom - top))
         hidden = redacted_boxes(shapes, self.base)
         cr.translate(ox, oy)
