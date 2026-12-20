@@ -1002,6 +1002,7 @@ class Editor(Adw.ApplicationWindow):
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         src = Gtk.DragSource()
         src.set_actions(Gdk.DragAction.COPY)
+        src.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # vor dem Fenster-Verschieben der Kopfleiste
         src.connect("prepare", self.drag_prepare)
         src.connect("drag-begin", self.on_drag_begin)
         grip.add_controller(src)
