@@ -4,6 +4,10 @@ A lightweight screenshot tool with a built-in editor for GNOME on Wayland (GTK4 
 
 > The app's interface is currently in German.
 
+<p align="center">
+  <img src="docs/screenshots/editor.png" alt="Snapline editor with arrow, ellipse, pen, text and numbered markers" width="760">
+</p>
+
 ## Features
 - Select an area (`snapline`) or capture the full screen (`snapline --full`)
 - Editor: arrow, rectangle, ellipse, line, pen, text, numbered markers, highlighter, pixelate
@@ -31,8 +35,12 @@ cd snapline
 The installer installs missing packages (asks for sudo), creates the `snapline` command and the launcher entry.
 Then create a custom shortcut in GNOME Settings under Keyboard → Keyboard Shortcuts with the command `~/.local/bin/snapline --area` (e.g. Super+Shift+S). You can also set it later in Snapline's settings (Shortcuts tab).
 
+<img src="docs/screenshots/tray-menu.png" alt="Snapline panel menu: capture area, capture full screen, settings, launch at login, quit" width="231" align="right">
+
 The panel icon requires the GNOME "AppIndicator" extension (preinstalled and enabled on Ubuntu). Start it with `snapline --tray` or by opening "Snapline" from the Activities overview. In its menu you can tick "Launch at login".
 After updating the files (e.g. `git pull`), the background service restarts itself with the new version the next time you use Snapline (as long as it is idle). If you move the project folder, run `install.sh` again so the `snapline` launcher points to the new location.
+
+<br clear="right">
 
 ## Editor shortcuts
 V select · A arrow · R rectangle · O ellipse · L line · P pen · T text · N number · H highlighter · B pixelate · I color picker
